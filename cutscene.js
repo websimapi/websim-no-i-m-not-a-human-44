@@ -143,26 +143,27 @@ async function transitionToScene(sceneIndex) {
   }
   
   if (scene.gif && sceneAssets.gif) {
-    // --- GIF Scene Logic ---
-    canvas.style.display = 'none';
-
-    const bgImg = sceneAssets.img.cloneNode();
+    // --- GIF Scene Logic with posterize/fog on canvas (background) ---
+    canvas.style.display = 'block';
+    posterizeInstance = applyPosterizeToImage(canvas, sceneAssets.img, 5.0, 0.12);
+    if (posterizeInstance) posterizeInstance.setFogCoverage(1.5); // full-screen fog coverage
     const gifImg = sceneAssets.gif.cloneNode();
-    gifWrapper.append(bgImg, gifImg);
-    
+    gifWrapper.append(gifImg);
+     
     if (scene.animationClass) gifWrapper.classList.add(scene.animationClass);
-
+ 
     requestAnimationFrame(() => {
+        canvas.classList.add('reveal');
         gifWrapper.classList.add('reveal');
         if (scene.onStart) scene.onStart(csElement);
-
+ 
         if (currentSceneIndex < scenes.length - 1) {
             autoSkipTimeout = setTimeout(skipCurrentScene, scene.duration);
             csElement.addEventListener('click', skipCurrentScene, { once: true });
         }
         isTransitioning = false;
     });
-
+ 
   } else {
     // --- Canvas Scene Logic ---
     canvas.style.display = 'block';
