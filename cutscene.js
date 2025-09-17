@@ -143,20 +143,26 @@ async function transitionToScene(sceneIndex) {
   }
   
   if (scene.gif && sceneAssets.gif) {
-    // --- GIF Scene Logic with posterize/fog on canvas (background) ---
+    // --- GIF Scene processed through shader via dynamic offscreen canvas ---
     canvas.style.display = 'block';
-    posterizeInstance = applyPosterizeToImage(canvas, sceneAssets.img, 5.0, 0.12);
-    if (posterizeInstance) posterizeInstance.setFogCoverage(1.5); // full-screen fog coverage
-    const gifImg = sceneAssets.gif.cloneNode();
-    gifWrapper.append(gifImg);
-     
-    if (scene.animationClass) gifWrapper.classList.add(scene.animationClass);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const srcCanvas = document.createElement('canvas'); const sctx = srcCanvas.getContext('2d');
+    const updateSource = () => {
+      const w = Math.floor(innerWidth * dpr), h = Math.floor(innerHeight * dpr);
+      if (srcCanvas.width !== w || srcCanvas.height !== h) { srcCanvas.width = w; srcCanvas.height = h; }
+      sctx.clearRect(0,0,w,h);
+      const drawCover = (img) => { const iw=img.naturalWidth, ih=img.naturalHeight; const s=Math.max(w/iw,h/ih); const dw=iw*s, dh=ih*s; sctx.drawImage(img, (w-dw)/2, (h-dh)/2, dw, dh); };
+      drawCover(sceneAssets.img); drawCover(sceneAssets.gif); // base under GIF to fill any transparent gaps
+    };
+    posterizeInstance = applyPosterizeToImage(canvas, sceneAssets.img, 4.0, 0.22, { sourceCanvas: srcCanvas, updateSource });
+    if (posterizeInstance) posterizeInstance.setFogCoverage(1.5);
+    const canvasWrapper = document.getElementById('cutscene-canvas-wrapper');
+    if (scene.animationClass && canvasWrapper) canvasWrapper.classList.add(scene.animationClass);
  
     requestAnimationFrame(() => {
         canvas.classList.add('reveal');
-        gifWrapper.classList.add('reveal');
         if (scene.onStart) scene.onStart(csElement);
- 
+  
         if (currentSceneIndex < scenes.length - 1) {
             autoSkipTimeout = setTimeout(skipCurrentScene, scene.duration);
             csElement.addEventListener('click', skipCurrentScene, { once: true });

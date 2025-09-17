@@ -1,4 +1,4 @@
-export function applyPosterizeToImage(canvas, image, levels = 5.0, edgeMix = 0.12) {
+export function applyPosterizeToImage(canvas, image, levels = 5.0, edgeMix = 0.12, options = {}) {
   const gl = canvas.getContext('webgl');
   if (!gl) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -136,16 +136,22 @@ export function applyPosterizeToImage(canvas, image, levels = 5.0, edgeMix = 0.1
   const uTime = gl.getUniformLocation(prog, 'uTime');
   const uFogCoverage = gl.getUniformLocation(prog, 'uFogCoverage'); // Get location for new uniform
   const startTime = performance.now();
+  const opts = options || {};
 
   function draw() {
     const time = (performance.now() - startTime) / 1000.0;
+    const srcEl = opts.sourceCanvas || image;
+    if (opts.updateSource) opts.updateSource();
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.useProgram(prog);
-    gl.uniform2f(uTexel, 1.0 / image.naturalWidth, 1.0 / image.naturalHeight);
+    gl.uniform2f(uTexel,
+      1.0 / (srcEl.naturalWidth || srcEl.width),
+      1.0 / (srcEl.naturalHeight || srcEl.height)
+    );
     gl.uniform1f(uLevels, levels);
     gl.uniform1f(uEdgeMix, edgeMix);
     gl.uniform1f(uTime, time);
-    // uFogCoverage is set by the public method
+    if (opts.sourceCanvas) { gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcEl); }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
