@@ -1,6 +1,7 @@
 import { applyPosterizeToImage } from './posterize.js';
-import { audioCtx, getBackgroundAudio } from './audio.js';
+import { audioCtx, getBackgroundAudio, playGateCreak, startGateLongCreak, stopGateLongCreak, playGateThud, playGateStuck, playGateFrameClank } from './audio.js';
 import { animateBirds, stopBirds } from './birds.js';
+import { parseGIF, decompressFrames } from 'https://esm.sh/gifuct-js@2.0.0';
 
 const scenes = [
   { // Scene 1: Landscape with birds
@@ -58,10 +59,9 @@ const scenes = [
     gif: 'animated.gif',
     duration: 18000, // Longer, more pensive scene
     animationClass: 'gate-zoom',
-    onStart: () => {
-      // The animation is handled by CSS.
-    },
+    onStart: () => { if (posterizeInstance) posterizeInstance.setFogCoverage(0.5); startGateLongCreak(0.6); },
     onEnd: () => {
+      stopGateLongCreak(1.2);
       // This is the last scene for now. It could fade to black or loop.
     }
   }
@@ -74,6 +74,8 @@ let zoomRafId = null;
 let isTransitioning = false;
 let csElement = null;
 let preloadedAssets = [];
+let slideshowTimer = null;
+let gateFrameClickHandler = null;
 
 const skipCurrentScene = () => {
   if (currentSceneIndex < scenes.length - 1) {
@@ -89,6 +91,8 @@ async function transitionToScene(sceneIndex) {
   const gifWrapper = document.getElementById('cutscene-gif-wrapper');
   csElement.removeEventListener('click', skipCurrentScene);
   if (autoSkipTimeout) clearTimeout(autoSkipTimeout);
+  // remove previous scene-3 click advance handler if any
+  if (gateFrameClickHandler) { csElement.removeEventListener('click', gateFrameClickHandler); gateFrameClickHandler = null; }
   
   const isExitingScene2 = currentSceneIndex === 1;
 
@@ -106,6 +110,7 @@ async function transitionToScene(sceneIndex) {
   // Fade out current scene. For scene 2, zoom continues during this fade.
   canvas.className = ''; // Clear all classes to trigger fade-out
   if (gifWrapper) gifWrapper.className = '';
+  if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer=null; }
 
   await new Promise(r => setTimeout(r, 2000));
   
@@ -142,34 +147,39 @@ async function transitionToScene(sceneIndex) {
       return;
   }
   
-  if (scene.gif && sceneAssets.gif) {
-    // --- GIF Scene processed through shader via dynamic offscreen canvas ---
+  if (scene.gif && sceneAssets.frames) {
     canvas.style.display = 'block';
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const srcCanvas = document.createElement('canvas'); const sctx = srcCanvas.getContext('2d');
-    const updateSource = () => {
-      const w = Math.floor(innerWidth * dpr), h = Math.floor(innerHeight * dpr);
-      if (srcCanvas.width !== w || srcCanvas.height !== h) { srcCanvas.width = w; srcCanvas.height = h; }
-      sctx.clearRect(0,0,w,h);
-      const drawCover = (img) => { const iw=img.naturalWidth, ih=img.naturalHeight; const s=Math.max(w/iw,h/ih); const dw=iw*s, dh=ih*s; sctx.drawImage(img, (w-dw)/2, (h-dh)/2, dw, dh); };
-      drawCover(sceneAssets.img); drawCover(sceneAssets.gif); // base under GIF to fill any transparent gaps
+    posterizeInstance = applyPosterizeToImage(canvas, sceneAssets.frames[0], 5.0, 0.12);
+    const wrapper = document.getElementById('cutscene-canvas-wrapper');
+    if (scene.animationClass && wrapper) wrapper.classList.add(scene.animationClass);
+    let idx = 0;
+    const maxFrames = 3; // As per instruction, stop at the 3rd frame (index 2)
+
+    const playFrame = () => {
+      if (currentSceneIndex !== sceneIndex) return;
+      idx++;
+      if (idx < maxFrames && idx < sceneAssets.frames.length) {
+        posterizeInstance.setImage(sceneAssets.frames[idx]);
+        playGateFrameClank(1.0);
+        const delay = sceneAssets.delays[idx] || 100;
+        slideshowTimer = setTimeout(playFrame, delay);
+      } else {
+        // We've reached the last frame, stop audio.
+        stopGateLongCreak(0.5); // Quicker fade out as the gate stops moving
+        if (autoSkipTimeout) clearTimeout(autoSkipTimeout); // also cancel the scene skip timeout
+        if (gateFrameClickHandler) { csElement.removeEventListener('click', gateFrameClickHandler); gateFrameClickHandler = null; }
+      }
     };
-    posterizeInstance = applyPosterizeToImage(canvas, sceneAssets.img, 4.0, 0.22, { sourceCanvas: srcCanvas, updateSource });
-    if (posterizeInstance) posterizeInstance.setFogCoverage(1.5);
-    const canvasWrapper = document.getElementById('cutscene-canvas-wrapper');
-    if (scene.animationClass && canvasWrapper) canvasWrapper.classList.add(scene.animationClass);
- 
-    requestAnimationFrame(() => {
-        canvas.classList.add('reveal');
-        if (scene.onStart) scene.onStart(csElement);
-  
-        if (currentSceneIndex < scenes.length - 1) {
-            autoSkipTimeout = setTimeout(skipCurrentScene, scene.duration);
-            csElement.addEventListener('click', skipCurrentScene, { once: true });
-        }
-        isTransitioning = false;
+
+    // allow user click to advance to next frame immediately
+    gateFrameClickHandler = () => { if (slideshowTimer) { clearTimeout(slideshowTimer); slideshowTimer = null; } playFrame(); };
+    csElement.addEventListener('click', gateFrameClickHandler);
+    
+    requestAnimationFrame(()=>{ canvas.classList.add('reveal'); if(scene.onStart) scene.onStart(csElement, canvas);
+      slideshowTimer = setTimeout(playFrame, sceneAssets.delays[0]||100);
+      if (currentSceneIndex < scenes.length - 1) { autoSkipTimeout = setTimeout(skipCurrentScene, scene.duration); csElement.addEventListener('click', skipCurrentScene, { once:true }); }
+      isTransitioning=false;
     });
- 
   } else {
     // --- Canvas Scene Logic ---
     canvas.style.display = 'block';
@@ -201,19 +211,28 @@ async function preloadCutsceneAssets() {
     });
 
     if (scene.gif) {
-      const gifPromise = new Promise((resolve, reject) => {
-        const gif = new Image();
-        gif.onload = () => resolve(gif);
-        gif.onerror = (err) => reject(`Failed to load ${scene.gif}: ${err}`);
-        gif.src = scene.gif;
+      return imagePromise.then(async (baseImg) => {
+        const res = await fetch(scene.gif); const buf = await res.arrayBuffer();
+        const gif = parseGIF(buf); const frames = decompressFrames(gif, true);
+        const oc = document.createElement('canvas'), ox = oc.getContext('2d');
+        oc.width = gif.lsd.width; oc.height = gif.lsd.height;
+        const outFrames = [], delays = [];
+        frames.forEach(f => { ox.clearRect(0,0,oc.width,oc.height); ox.drawImage(baseImg,0,0,oc.width,oc.height);
+          const imgData = new ImageData(f.patch, f.dims.width, f.dims.height);
+          ox.putImageData(imgData, f.dims.left, f.dims.top);
+          const c = document.createElement('canvas'); c.width=oc.width; c.height=oc.height; c.getContext('2d').drawImage(oc,0,0);
+          outFrames.push(c); delays.push((f.delay||10)*10);
+        });
+        return ({ img: baseImg, frames: outFrames, delays });
       });
-      return Promise.all([imagePromise, gifPromise]).then(([img, gif]) => ({ img, gif }));
     }
 
     return imagePromise.then(img => ({ img }));
   });
   return Promise.all(promises);
 }
+
+export async function warmPreload(){ try{ preloadedAssets = await preloadCutsceneAssets(); }catch(e){ console.error('Warm preload failed', e); } }
 
 export async function startCutscene(){
   csElement = document.getElementById('cutscene');

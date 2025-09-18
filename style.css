@@ -563,6 +563,8 @@ h1 .not-word.pulse-red { animation: notPulse 1.2s ease; }
     transform-origin: 50% 60%;
 }
 
+#cutscene-canvas-wrapper.gate-zoom { animation: gateZoom 18s ease-in-out forwards; }
+
 #cutscene-gif-wrapper {
     position: absolute;
     inset: 0;
